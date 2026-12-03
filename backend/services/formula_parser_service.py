@@ -28,6 +28,7 @@ COMMON_NAME_TO_FORMULA: Dict[str, str] = {
     "tungsten disulfide": "WS2", "ybco": "YBa2Cu3O7", "hydroxyapatite": "Ca5(PO4)3OH",
     "tin oxide": "SnO2", "indium tin oxide": "In2O3", "vanadium dioxide": "VO2",
     "chromium oxide": "Cr2O3", "manganese oxide": "MnO2", "nickel oxide": "NiO",
+    "benzene": "C6H6", "naphthalene": "C10H8", "anthracene": "C14H10",
 }
 
 

@@ -15,6 +15,7 @@ cd ..
 echo "--> [2/3] Installing Python Dependencies..."
 python -m pip install --upgrade pip
 python -m pip install --no-cache-dir -r requirements.txt
+python -c "from rapidocr import RapidOCR; RapidOCR()" || true
 
 echo "--> [3/3] Verifying CrystalGPT ML Bundle..."
 if [ ! -f "models/crystalgpt/crystalgpt_bundle.joblib" ]; then

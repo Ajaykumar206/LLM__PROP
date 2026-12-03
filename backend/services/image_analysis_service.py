@@ -1,11 +1,44 @@
-import base64
 import io
 import json
+import re
+import threading
 from typing import Dict, Any, List, Optional
 import cv2
 import numpy as np
 from PIL import Image
 from backend.utils.logging_config import logger
+
+_OCR_LOCK = threading.Lock()
+_OCR_ENGINE = None
+_OCR_INIT_ATTEMPTED = False
+
+_SUBSCRIPT_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_STOP_FORMULA_WORDS = {
+    "I", "A", "IN", "AT", "AS", "BE", "HE", "NO", "ON", "OR", "SO", "TO", "WE",
+    "OF", "IS", "IT", "BY", "DO", "GO", "IF", "ME", "MY", "UP", "US", "AM", "AN",
+    "OK", "OH", "HI", "CO", "CU", "FE", "AL", "SI", "NI", "ZN", "LI", "NA", "MG",
+    "CA", "PB", "AU", "AG", "PT", "HG", "CR", "MN", "TI", "GA", "SN", "BA", "SR",
+    "XRD", "SEM", "TEM", "DFT", "CIF", "PDF", "RGB", "PNG", "JPG", "IMG", "EV", "NM",
+    "CPS", "AU", "DEG", "FIG", "MIN", "MAX", "AVG", "STD",
+}
+
+
+def _get_ocr_engine():
+    """Lazily initializes RapidOCR (ONNX Runtime) so startup RAM stays low until needed."""
+    global _OCR_ENGINE, _OCR_INIT_ATTEMPTED
+    if _OCR_INIT_ATTEMPTED:
+        return _OCR_ENGINE
+    with _OCR_LOCK:
+        if not _OCR_INIT_ATTEMPTED:
+            _OCR_INIT_ATTEMPTED = True
+            try:
+                from rapidocr import RapidOCR
+                _OCR_ENGINE = RapidOCR()
+                logger.info("RapidOCR local vision OCR engine initialized.")
+            except Exception as e:
+                logger.warning(f"RapidOCR unavailable: {e}")
+                _OCR_ENGINE = None
+    return _OCR_ENGINE
 
 
 class ImageAnalysisService:
@@ -49,13 +82,26 @@ class ImageAnalysisService:
         )
         detected_circles = int(len(circles[0])) if circles is not None else 0
 
-        # 2D FFT periodicity metric (crystalline lattice fringes / diffraction spots have high spectral peak ratio)
-        f = np.fft.fft2(gray.astype(np.float32) - np.mean(gray))
-        fshift = np.fft.fftshift(f)
+        # 2D Hann-windowed FFT periodicity metric
+        win = np.outer(np.hanning(h), np.hanning(w)).astype(np.float32)
+        centered = (gray.astype(np.float32) - np.mean(gray)) * win
+        fshift = np.fft.fftshift(np.fft.fft2(centered))
         mag = np.abs(fshift)
         cy, cx = h // 2, w // 2
         mag[max(0, cy - 4) : cy + 5, max(0, cx - 4) : cx + 5] = 0
-        fft_peak_ratio = float(np.max(mag) / (np.mean(mag) + 1e-6))
+        mean_mag = float(np.mean(mag) + 1e-6)
+        fft_peak_ratio = float(np.max(mag) / mean_mag)
+
+        # Require 2D multi-directional periodicity (excludes 1D horizontal ruled notebook lines)
+        horiz_band_ratio = float(np.max(mag[max(0, cy - 6) : cy + 7, :]) / mean_mag)
+        vert_band_ratio = float(np.max(mag[:, max(0, cx - 6) : cx + 7]) / mean_mag)
+        off_axis = mag.copy()
+        off_axis[max(0, cy - 6) : cy + 7, :] = 0
+        off_axis[:, max(0, cx - 6) : cx + 7] = 0
+        off_axis_ratio = float(np.max(off_axis) / mean_mag)
+        is_2d_periodic = (horiz_band_ratio > 60.0 and vert_band_ratio > 60.0) or off_axis_ratio > 60.0
+
+        bright_background_ratio = float(np.mean(gray > 180))
 
         return {
             "filename": filename,
@@ -64,10 +110,152 @@ class ImageAnalysisService:
             "sharpness_laplacian": round(lap_var, 2),
             "contrast_std": round(contrast_std, 2),
             "edge_density": round(edge_density, 4),
+            "bright_background_ratio": round(bright_background_ratio, 3),
             "contour_features_count": len(significant_contours),
             "detected_circular_features": detected_circles,
             "fft_periodicity_ratio": round(fft_peak_ratio, 2),
-            "crystalline_periodicity_signal": fft_peak_ratio > 60.0,
+            "crystalline_periodicity_signal": is_2d_periodic and bright_background_ratio < 0.72,
+        }
+
+    @staticmethod
+    def _decode_bgr(image_bytes: bytes) -> np.ndarray:
+        arr = np.frombuffer(image_bytes, dtype=np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is None:
+            pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+            img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+        return img
+
+    @staticmethod
+    def _extract_formulas_from_texts(texts: List[str]) -> List[Dict[str, str]]:
+        from backend.services.formula_parser_service import COMMON_NAME_TO_FORMULA, formula_parser_service
+
+        candidates: List[Dict[str, str]] = []
+        seen = set()
+
+        def _add(formula: str, confidence: str, reason: str):
+            norm = formula_parser_service._canonical_formula(formula)
+            if norm not in seen:
+                seen.add(norm)
+                candidates.append({"formula": norm, "confidence": confidence, "reason": reason})
+
+        joined = " \n ".join(texts).translate(_SUBSCRIPT_MAP)
+        # Collapse spaces inside broken OCR formulas like "C 6 H 6" or "Ti O 2" or "LiFePO 4"
+        compact = re.sub(r"\b([A-Z][a-z]?)\s+(\d+)\b", r"\1\2", joined)
+        compact = re.sub(r"\b([A-Z][A-Za-z0-9]*\d+)\s+([A-Z][a-z]?\d*)\b", r"\1\2", compact)
+
+        for snippet in (joined, compact):
+            low = snippet.lower()
+            for name, formula in COMMON_NAME_TO_FORMULA.items():
+                if len(name) >= 4 and re.search(rf"\b{re.escape(name)}\b", low):
+                    _add(formula, "medium", f"Matched material name '{name}' via OCR")
+
+            for tok in re.findall(r"\b([A-Z][A-Za-z0-9().]{1,24})\b", snippet):
+                up = tok.upper()
+                if up in _STOP_FORMULA_WORDS:
+                    continue
+                has_digit = any(c.isdigit() for c in tok)
+                upper_count = sum(1 for c in tok if c.isupper())
+                if (has_digit or upper_count >= 2) and formula_parser_service.is_valid_formula(tok):
+                    _add(tok, "medium" if has_digit else "low", f"Extracted chemical formula token '{tok}' via OCR")
+
+        return candidates[:5]
+
+    def _run_local_ocr(self, images: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Runs multi-pass RapidOCR (raw + CLAHE/upscaled) to extract text and chemical formulas locally."""
+        engine = _get_ocr_engine()
+        if engine is None:
+            return {"texts": [], "candidate_formulas": [], "ocr_available": False}
+
+        all_texts: List[str] = []
+        seen_txt = set()
+        for im in images[:3]:
+            try:
+                bgr = self._decode_bgr(im["bytes"])
+                h, w = bgr.shape[:2]
+                if max(h, w) < 420:
+                    scale = 2
+                    bgr = cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+                elif max(h, w) > 1800:
+                    scale = 1800.0 / max(h, w)
+                    bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+                gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(gray)
+                clahe_bgr = cv2.cvtColor(clahe, cv2.COLOR_GRAY2BGR)
+
+                for variant in (bgr, clahe_bgr):
+                    out = engine(variant)
+                    txts = getattr(out, "txts", None) or []
+                    for t in txts:
+                        s = str(t).strip()
+                        if s and s not in seen_txt:
+                            seen_txt.add(s)
+                            all_texts.append(s)
+            except Exception as e:
+                logger.warning(f"Local RapidOCR failed on {im.get('filename')}: {e}")
+
+        return {
+            "texts": all_texts[:20],
+            "candidate_formulas": self._extract_formulas_from_texts(all_texts),
+            "ocr_available": True,
+        }
+
+    @staticmethod
+    def _classify_offline_image(
+        cv_reports: List[Dict[str, Any]],
+        ocr_res: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        texts = ocr_res.get("texts") or []
+        cands = ocr_res.get("candidate_formulas") or []
+        joined_low = " ".join(texts).lower()
+
+        is_xrd = any(
+            kw in joined_low
+            for kw in ("2theta", "2 theta", "theta", "intensity", "counts", "xrd", "diffraction", "bragg", "cu k")
+        )
+        avg_bright = float(np.mean([r.get("bright_background_ratio", 0.0) for r in cv_reports])) if cv_reports else 0.0
+        has_periodicity = any(r.get("crystalline_periodicity_signal") for r in cv_reports)
+        max_circles = max((r.get("detected_circular_features", 0) for r in cv_reports), default=0)
+
+        if is_xrd:
+            category = "XRD Pattern / Diffraction Plot"
+        elif cands or (len(texts) >= 2 and avg_bright >= 0.35):
+            category = "Chemical Note / Scientific Document"
+        elif has_periodicity:
+            category = "Atomic Lattice / Diffraction Pattern"
+        elif max_circles >= 12 and avg_bright < 0.45:
+            category = "Particle / Microstructure Micrograph"
+        else:
+            category = "Material Specimen / Scientific Image"
+
+        return {
+            "image_category": category,
+            "visual_features": [
+                f"Resolution {r['width']}x{r['height']}, {r['detected_circular_features']} circular features, "
+                f"FFT periodicity ratio {r['fft_periodicity_ratio']}"
+                for r in cv_reports
+            ],
+            "extracted_text_and_symbols": texts,
+            "candidate_formulas": cands,
+            "material_family": "Cross-checked via OCR" if cands else "Requires formula or spectroscopic metadata",
+            "structural_motifs": (
+                f"Detected {len(texts)} OCR text block(s) and {len(cands)} candidate formula(s)."
+                if texts
+                else f"Detected {sum(r['contour_features_count'] for r in cv_reports)} morphological contours."
+            ),
+            "crystal_symmetry_clues": (
+                "2D periodic lattice signal detected in FFT."
+                if has_periodicity
+                else "Cannot uniquely infer crystal symmetry from raw image pixels alone."
+            ),
+            "defects_or_microstructure": f"{sum(r['contour_features_count'] for r in cv_reports)} morphological contours detected.",
+            "is_xrd_plot": is_xrd,
+            "uncertainty_statement": (
+                "Extracted candidate text/formulas using local OpenCV + RapidOCR. "
+                "Confirm exact stoichiometry and phase with XRD/EDS/XPS if handwritten or unlabeled."
+            ),
+            "recommended_characterization": ["XRD", "SEM-EDS", "XPS"],
         }
 
     def analyze_images(
@@ -76,7 +264,7 @@ class ImageAnalysisService:
         user_question: str = "",
     ) -> Dict[str, Any]:
         """
-        Runs OpenCV preprocessing + Gemini Vision structured material extraction +
+        Runs OpenCV preprocessing + Gemini Vision (with RapidOCR local fallback) +
         Database cross-checking & ML property completion.
         """
         from backend.services.gemini_service import gemini_service
@@ -115,22 +303,9 @@ class ImageAnalysisService:
                 model_used = res.get("model", "Google Gemini Vision")
 
         if not vision_json:
-            vision_json = {
-                "image_category": "Unclassified Scientific Image",
-                "visual_features": [
-                    f"Resolution {r['width']}x{r['height']}, {r['detected_circular_features']} circular features, "
-                    f"FFT periodicity ratio {r['fft_periodicity_ratio']}" for r in cv_reports
-                ],
-                "extracted_text_and_symbols": [],
-                "candidate_formulas": [],
-                "material_family": "Undetermined",
-                "structural_motifs": "Gemini Vision unavailable or returned non-JSON; OpenCV metrics computed.",
-                "crystal_symmetry_clues": "Undetermined without Gemini Vision or diffraction indexing.",
-                "defects_or_microstructure": f"{sum(r['contour_features_count'] for r in cv_reports)} morphological contours detected.",
-                "is_xrd_plot": False,
-                "uncertainty_statement": "Image alone without spectroscopic/diffraction metadata cannot uniquely determine composition.",
-                "recommended_characterization": ["XRD", "SEM-EDS", "XPS"],
-            }
+            ocr_res = self._run_local_ocr(images)
+            vision_json = self._classify_offline_image(cv_reports, ocr_res)
+            model_used = "OpenCV + RapidOCR" if ocr_res.get("ocr_available") else "OpenCV Local Pipeline"
 
         # Cross-check candidate formulas against Materials Project / local database
         cross_checked: List[Dict[str, Any]] = []

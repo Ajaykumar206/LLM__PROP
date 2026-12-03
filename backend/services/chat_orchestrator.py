@@ -362,19 +362,36 @@ class ChatOrchestrator:
         if vis:
             cv_list = vis.get("opencv_metrics") or []
             va = vis.get("vision_analysis") or {}
+            db_checks = vis.get("database_cross_check") or []
+            extracted_txt = va.get("extracted_text_and_symbols") or []
             cv_lines = [
                 f"- **{m.get('filename', 'Image')}**: `{m.get('width')}×{m.get('height')}` px | "
                 f"Sharpness `{m.get('sharpness_laplacian')}` | Circular features `{m.get('detected_circular_features')}` | "
-                f"FFT periodicity `{m.get('fft_periodicity_ratio')}` ({'crystalline periodicity signal' if m.get('crystalline_periodicity_signal') else 'non-periodic/macro'})"
+                f"FFT periodicity `{m.get('fft_periodicity_ratio')}` "
+                f"({'crystalline lattice signal' if m.get('crystalline_periodicity_signal') else 'non-lattice / diffuse'})"
                 for m in cv_list
             ]
             cands = va.get("candidate_formulas") or []
-            cand_line = ", ".join(f"`{c.get('formula')}` ({c.get('confidence')})" for c in cands) if cands else "None uniquely resolved from image alone"
+            cand_line = (
+                ", ".join(f"`{c.get('formula')}` ({c.get('confidence')})" for c in cands)
+                if cands
+                else "No legible chemical formula detected from raw pixels alone (type the formula name or enable an active Gemini/OpenAI key for deep visual/handwriting recognition)"
+            )
+            extra_lines = [
+                f"- **Category:** {va.get('image_category', 'Scientific Image')}",
+                f"- **Candidate Formulas:** {cand_line}",
+            ]
+            if extracted_txt:
+                extra_lines.append("- **Extracted Text / Symbols:** " + ", ".join(f"`{t}`" for t in extracted_txt[:10]))
+            if db_checks:
+                matched = [f"`{d['candidate_formula']}` → `{d['top_match_id']}` ({d['source']})" for d in db_checks if d.get("top_match_id")]
+                if matched:
+                    extra_lines.append("- **Database Match:** " + ", ".join(matched))
+            if va.get("structural_motifs"):
+                extra_lines.append(f"- **Visual Summary:** {va['structural_motifs']}")
             sections.append(
                 "### Scientific Image Analysis (OpenCV & Vision Pipeline)\n"
-                f"- **Category:** {va.get('image_category', 'Unclassified')}\n"
-                f"- **Candidate Formulas:** {cand_line}\n"
-                + ("\n".join(cv_lines) if cv_lines else "")
+                + "\n".join(extra_lines + cv_lines)
             )
 
         xrd = ctx.get("xrd_analysis")

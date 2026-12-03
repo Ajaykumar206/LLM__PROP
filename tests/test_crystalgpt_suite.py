@@ -52,7 +52,8 @@ def test_featurizer_works_on_unseen_formula():
 
 
 def test_opencv_image_preprocessing():
-    # Generate a synthetic periodic lattice image
+    from PIL import ImageDraw
+    # Generate a synthetic 2D periodic lattice image
     x = np.linspace(0, 8 * np.pi, 128)
     xx, yy = np.meshgrid(x, x)
     grid = ((np.sin(xx) + np.sin(yy) + 2.0) / 4.0 * 255).astype(np.uint8)
@@ -62,6 +63,30 @@ def test_opencv_image_preprocessing():
     assert metrics["width"] == 128
     assert metrics["height"] == 128
     assert metrics["fft_periodicity_ratio"] > 10.0
+    assert metrics["crystalline_periodicity_signal"] is True
+
+    # Ruled paper lines (1D periodicity only) must NOT trigger crystalline_periodicity_signal
+    ruled = Image.new("L", (256, 512), 235)
+    draw_r = ImageDraw.Draw(ruled)
+    for ry in range(20, 512, 24):
+        draw_r.line([(0, ry), (256, ry)], fill=180, width=2)
+    rbuf = io.BytesIO()
+    ruled.save(rbuf, format="PNG")
+    r_metrics = image_analysis_service.preprocess_with_opencv(rbuf.getvalue(), "ruled.png")
+    assert r_metrics["crystalline_periodicity_signal"] is False
+
+    # Local OCR + formula extraction + offline classification
+    txt_img = Image.new("RGB", (420, 140), "white")
+    draw_t = ImageDraw.Draw(txt_img)
+    draw_t.text((24, 48), "Sample: TiO2  Band Gap: 3.2 eV", fill="black")
+    tbuf = io.BytesIO()
+    txt_img.save(tbuf, format="PNG")
+    ocr_res = image_analysis_service._run_local_ocr([{"bytes": tbuf.getvalue(), "mime_type": "image/png", "filename": "note.png"}])
+    if ocr_res.get("ocr_available"):
+        cands = [c["formula"] for c in ocr_res.get("candidate_formulas", [])]
+        assert any("Ti" in c and "O2" in c for c in cands)
+    va = image_analysis_service._classify_offline_image([metrics], ocr_res)
+    assert va["image_category"] != "Unclassified Scientific Image"
 
 
 def test_xrd_numerical_peak_detection_and_bragg():
