@@ -114,6 +114,13 @@ def test_api_endpoints_comprehensive():
     cid = r_conv.json()["id"]
     r_get = client.get(f"/api/chat/conversations/{cid}")
     assert r_get.status_code == 200
+
+    # Streaming chat endpoint roundtrip
+    with client.stream("POST", "/api/chat/stream", data={"message": "SiO2", "conversation_id": cid}) as r_stream:
+        assert r_stream.status_code == 200
+        body = "".join(r_stream.iter_text())
+        assert '"type": "done"' in body
+
     r_del = client.delete(f"/api/chat/conversations/{cid}")
     assert r_del.status_code == 200
 

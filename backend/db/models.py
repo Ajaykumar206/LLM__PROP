@@ -14,7 +14,7 @@ def new_uuid():
 
 
 class Conversation(Base):
-    __tablename__ = "conversations"
+    __tablename__ = "cgpt_conversations"
 
     id = Column(String(64), primary_key=True, default=new_uuid)
     title = Column(String(255), nullable=False, default="New Material Session")
@@ -27,10 +27,10 @@ class Conversation(Base):
 
 
 class Message(Base):
-    __tablename__ = "messages"
+    __tablename__ = "cgpt_messages"
 
     id = Column(String(64), primary_key=True, default=new_uuid)
-    conversation_id = Column(String(64), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id = Column(String(64), ForeignKey("cgpt_conversations.id", ondelete="CASCADE"), nullable=False, index=True)
     role = Column(String(32), nullable=False)  # 'user' | 'assistant' | 'system'
     content = Column(Text, nullable=False)
     attachments_json = Column(JSON, nullable=True)       # Uploaded image/file metadata

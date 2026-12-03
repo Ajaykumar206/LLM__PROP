@@ -154,18 +154,25 @@ async def stream_chat_message(
     db.add(user_msg)
     db.commit()
 
-    # Load prior turn history for context-aware conversation
+    # Load prior turn history explicitly for context-aware conversation
+    prior_msgs = (
+        db.query(Message)
+        .filter(Message.conversation_id == conv.id, Message.id != user_msg.id)
+        .order_by(Message.created_at.asc())
+        .all()
+    )
     history = [
         {"role": m.role, "content": m.content}
-        for m in conv.messages[:-1]
+        for m in prior_msgs
         if m.role in ("user", "assistant")
     ]
     active_formula = conv.active_formula
     active_mat_id = conv.active_material_id
     conv_id = conv.id
+    conv_title = conv.title
 
     def event_stream():
-        yield f"data: {json.dumps({'type': 'conversation', 'conversation_id': conv_id, 'title': conv.title})}\n\n"
+        yield f"data: {json.dumps({'type': 'conversation', 'conversation_id': conv_id, 'title': conv_title})}\n\n"
         final_payload = None
         final_text = ""
         final_model = "CrystalGPT"
