@@ -325,23 +325,74 @@ class ChatOrchestrator:
         }
 
     def _build_grounded_fallback_markdown(self, user_text: str, ctx: Dict[str, Any]) -> str:
+        sections: List[str] = []
+
         mat = ctx.get("material")
         if mat:
             props = mat.get("properties") or {}
             rows = []
             for k, p in props.items():
-                rows.append(f"| {p.get('name', k)} | {p.get('formatted_value', 'N/A')} | {p.get('method', '')} | {p.get('source', '')} |")
+                rows.append(
+                    f"| {p.get('name', k)} | {p.get('formatted_value', 'N/A')} | {p.get('method', '')} | {p.get('source', '')} |"
+                )
             table = "\n".join(["| Property | Value | Method | Source |", "|---|---|---|---|"] + rows)
-            return (
+            elec = mat.get("electronic_assessment") or {}
+            stab = mat.get("stability_assessment") or {}
+            sections.append(
                 f"### Material Overview: {mat.get('formula')} (`{mat.get('material_id')}`)\n"
                 f"- **Crystal System:** {mat.get('crystal_system')} | **Space Group:** `{mat.get('space_group')}`\n"
+                f"- **Electronic Classification:** {elec.get('classification', 'Unknown')}\n"
+                f"- **Thermodynamic Status:** {stab.get('thermodynamic_status', 'Unknown')}\n"
                 f"- **Primary Source:** {mat.get('source')}\n\n"
-                f"### Verified Properties\n{table}\n\n"
-                f"> *Note: Gemini narrative streaming fell back to deterministic scientific summary.*"
+                f"### Verified Properties\n{table}"
             )
+
+        comp = ctx.get("comparison")
+        if comp and comp.get("materials"):
+            mats = comp["materials"]
+            header = "| Property | " + " | ".join(f"{m['formula']} (`{m['material_id']}`)" for m in mats) + " |"
+            sep = "|---|" + "|".join("---" for _ in mats) + "|"
+            c_rows = []
+            for r in comp.get("comparison_table", []):
+                vals = " | ".join(r["values"].get(m["material_id"], {}).get("formatted", "N/A") for m in mats)
+                c_rows.append(f"| {r['property']} | {vals} |")
+            sections.append("### Material Comparison\n" + "\n".join([header, sep] + c_rows))
+
+        vis = ctx.get("vision_analysis")
+        if vis:
+            cv_list = vis.get("opencv_metrics") or []
+            va = vis.get("vision_analysis") or {}
+            cv_lines = [
+                f"- **{m.get('filename', 'Image')}**: `{m.get('width')}×{m.get('height')}` px | "
+                f"Sharpness `{m.get('sharpness_laplacian')}` | Circular features `{m.get('detected_circular_features')}` | "
+                f"FFT periodicity `{m.get('fft_periodicity_ratio')}` ({'crystalline periodicity signal' if m.get('crystalline_periodicity_signal') else 'non-periodic/macro'})"
+                for m in cv_list
+            ]
+            cands = va.get("candidate_formulas") or []
+            cand_line = ", ".join(f"`{c.get('formula')}` ({c.get('confidence')})" for c in cands) if cands else "None uniquely resolved from image alone"
+            sections.append(
+                "### Scientific Image Analysis (OpenCV & Vision Pipeline)\n"
+                f"- **Category:** {va.get('image_category', 'Unclassified')}\n"
+                f"- **Candidate Formulas:** {cand_line}\n"
+                + ("\n".join(cv_lines) if cv_lines else "")
+            )
+
+        xrd = ctx.get("xrd_analysis")
+        if xrd:
+            peaks = xrd.get("top_peaks") or []
+            p_rows = [
+                f"| {p.get('two_theta_deg')}° | {p.get('relative_intensity')}% | {p.get('d_spacing_angstrom') or '—'} Å | {p.get('fwhm_deg') or '—'}° |"
+                for p in peaks[:8]
+            ]
+            p_tbl = "\n".join(["| 2θ | Intensity | d-spacing | FWHM |", "|---|---|---|---|"] + p_rows) if p_rows else "No significant peaks detected."
+            sections.append(f"### XRD Diffraction Analysis (`{xrd.get('filename')}`)\n{p_tbl}")
+
+        if sections:
+            return "\n\n".join(sections)
+
         return (
-            "I processed your request using CrystalGPT's scientific pipeline, but no Gemini API response was returned. "
-            "Please verify `GEMINI_API_KEY` or try querying a specific chemical formula (e.g., `TiO2`, `GaAs`, `LiFePO4`)."
+            "Enter a chemical formula (e.g. `TiO2`, `GaAs`, `LiFePO4`), material name, comparison request "
+            "(e.g. `Compare SiC and GaN`), `.cif` structure, or `.csv` XRD dataset to inspect verified properties and 3D crystal structures."
         )
 
 

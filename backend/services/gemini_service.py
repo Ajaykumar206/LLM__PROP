@@ -114,6 +114,8 @@ class GeminiService:
                                 return {"text": text, "model": f"Google Gemini ({model_name})", "tokens_used": tokens}
                     else:
                         logger.warning(f"Gemini ({model_name}) status={resp.status_code}")
+                        if resp.status_code in (401, 403):
+                            break
             except Exception as e:
                 logger.warning(f"Gemini ({model_name}) request failed: {e}")
         return None
@@ -151,6 +153,8 @@ class GeminiService:
                     with client.stream("POST", url, json=payload) as resp:
                         if resp.status_code != 200:
                             logger.warning(f"Gemini stream ({model_name}) status={resp.status_code}")
+                            if resp.status_code in (401, 403):
+                                return
                             continue
                         for line in resp.iter_lines():
                             if not line or not line.startswith("data:"):
