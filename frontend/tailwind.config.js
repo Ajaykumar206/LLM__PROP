@@ -1,30 +1,34 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+        serif: ['"Cormorant Garamond"', 'Georgia', 'serif'],
+        mono: ['"JetBrains Mono"', 'monospace'],
+      },
       colors: {
-        crystal: {
-          50: '#f0f9ff',
-          100: '#e0f2fe',
-          200: '#bae6fd',
-          300: '#7dd3fc',
-          400: '#38bdf8',
-          500: '#0ea5e9',
-          600: '#0284c7',
-          700: '#0369a1',
+        obsidian: {
+          950: '#050509',
+          900: '#0B0A0C',
+          850: '#111015',
+          800: '#18161E',
         },
-        lavender: {
-          50: '#f5f3ff',
-          100: '#ede9fe',
-          200: '#ddd6fe',
-          500: '#8b5cf6',
-          600: '#7c3aed',
-        }
-      }
+        gold: {
+          300: '#F5D08A',
+          400: '#F3A340',
+          500: '#D5A54A',
+          600: '#A87B32',
+          700: '#78551E',
+        },
+        ivory: '#F6F2EA',
+        taupe: '#A6A1A0',
+      },
     },
   },
   plugins: [],

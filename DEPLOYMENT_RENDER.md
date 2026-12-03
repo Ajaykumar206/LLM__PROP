@@ -1,123 +1,39 @@
-# Deploying LLM-Prop to Render 🚀
+# Deploying CrystalGPT to Render
 
-This guide provides step-by-step instructions for deploying **LLM-Prop** (FastAPI Backend + React 3D Crystal Explorer) to [Render](https://render.com).
+This repository is pre-configured for **1-click Render deployment** via [`render.yaml`](render.yaml), [`build.sh`](build.sh), and [`Dockerfile`](Dockerfile).
 
-The project is pre-configured with **`render.yaml`** (Render Blueprint), **`build.sh`**, and a **multi-stage `Dockerfile`**, allowing you to deploy either:
-1. **Option A (Recommended & Free)**: **Single Unified Web Service** (FastAPI serves both the API and the React UI with zero CORS setup).
-2. **Option B**: **Split Deployment** (FastAPI Web Service + Vite React Static Site).
-3. **Option C**: **Docker Web Service**.
+## 1. Push to GitHub
+Make sure `models/crystalgpt/crystalgpt_bundle.joblib` (39.4 MB) and `outputs/ml_evaluation/generalization_report.json` are committed so Render starts immediately without re-training at build time:
 
----
+```bash
+cd LLM__PROP
+git add .
+git commit -m "Prepare CrystalGPT for Render deployment"
+git push origin main
+```
 
-## 📋 Pre-Deployment: Push Your Code to GitHub
+## 2. Deploy on Render (Blueprint or Web Service)
 
-Render builds directly by pulling from your GitHub repository.
-
-1. Open your terminal in the project directory:
-   ```bash
-   git init
-   git add .
-   git commit -m "Configure LLM-Prop for Render deployment"
-   ```
-
-2. Create a new repository on [GitHub](https://github.com/new).
-
-3. Link and push to your remote repository:
-   ```bash
-   git branch -M main
-   git remote add origin https://github.com/<your-username>/<your-repo-name>.git
-   git push -u origin main
-   ```
-
-> **Note on Model Weights**: GitHub has a strict 100MB file limit per file. Large model checkpoints (`*.safetensors`, `*.bin`) are already included in `.gitignore`. The app is designed to run with physics-grounded fallback logic and validated test metrics out of the box, or you can supply `MODEL_WEIGHTS_URL` to download custom weights during build.
-
----
-
-## ⚡ Option A: 1-Click Deploy via Render Blueprint (Recommended)
-
-1. Log into your [Render Dashboard](https://dashboard.render.com/).
-2. Click **New +** in the top right corner and select **Blueprint**.
-3. Connect your GitHub repository.
-4. Render will automatically read [`render.yaml`](render.yaml) and populate all build and run settings:
-   - **Environment**: Python
+### Option A: Blueprint (`render.yaml`)
+1. Go to [Render Dashboard](https://dashboard.render.com/) -> **New +** -> **Blueprint**.
+2. Connect your GitHub repository (if `LLM__PROP` is a subfolder inside a parent repo, set **Root Directory** to `LLM__PROP`).
+3. Render reads [`render.yaml`](render.yaml):
+   - **Runtime**: `Python` (`3.11.9`) + Node (`20.18.0`)
    - **Build Command**: `chmod +x build.sh && ./build.sh`
-   - **Start Command**: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
+   - **Start Command**: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1`
    - **Health Check Path**: `/api/health`
-5. Under **Environment Variables**, set your API keys:
-   - `GEMINI_API_KEY`: Your Google Gemini API Key
-   - `MP_API_KEY`: Your Materials Project API Key
-   - `OPENAI_API_KEY`: (Optional) OpenAI API Key fallback
-6. Click **Apply**.
-7. Once the build completes, visit your generated URL: `https://llm-prop-xxxx.onrender.com`.
+4. Add your **Environment Variables**:
+   - `GEMINI_API_KEY`: Your Google Gemini API key (required for AI chat & vision)
+   - `MP_API_KEY`: Your Materials Project API key (required for live MP lookups & CIFs)
+   - `DATABASE_URL`: *(Recommended for persistence)* Render PostgreSQL **Internal/External Database URL** (`postgres://...` is automatically converted to `postgresql+psycopg2://...`). If omitted, falls back to ephemeral local SQLite.
+   - `CORS_ORIGINS`: `*` (or your Vercel/custom frontend domain)
 
----
+### Option B: Docker Web Service
+1. In Render -> **New +** -> **Web Service** -> select **Docker**.
+2. Add the same environment variables (`GEMINI_API_KEY`, `MP_API_KEY`, `DATABASE_URL`, `CORS_ORIGINS`).
 
-## 🛠️ Option B: Manual Web Service Setup (Render Dashboard)
-
-If you prefer configuring the service manually through Render's web UI:
-
-1. In Render Dashboard, click **New +** -> **Web Service**.
-2. Select your GitHub repository.
-3. Configure the following fields:
-   - **Name**: `llm-prop`
-   - **Region**: Choose the closest region (e.g., Oregon, Frankfurt, Singapore)
-   - **Branch**: `main`
-   - **Root Directory**: *(Leave empty)*
-   - **Runtime**: `Python`
-   - **Build Command**:
-     ```bash
-     chmod +x build.sh && ./build.sh
-     ```
-   - **Start Command**:
-     ```bash
-     uvicorn backend.main:app --host 0.0.0.0 --port $PORT
-     ```
-   - **Instance Type**: Free (or Starter if you want persistent warm memory)
-4. Click **Advanced** and add the following **Environment Variables**:
-   | Variable | Value | Notes |
-   |---|---|---|
-   | `PYTHON_VERSION` | `3.11.9` | Ensures compatible Python environment |
-   | `GEMINI_API_KEY` | `your_gemini_key` | For scientific reasoning |
-   | `MP_API_KEY` | `your_mp_api_key` | For crystal structures |
-   | `OPENAI_API_KEY` | *(Optional)* | Fallback LLM provider |
-   | `CORS_ORIGINS` | `*` | Allows cross-origin calls |
-5. Set **Health Check Path** to `/api/health`.
-6. Click **Create Web Service**.
-
----
-
-## 🐳 Option C: Deploy via Docker
-
-Render natively supports deploying from a Dockerfile:
-
-1. In Render Dashboard, click **New +** -> **Web Service**.
-2. Select your repository.
-3. Select **Docker** as the runtime. Render will automatically detect the [`Dockerfile`](Dockerfile) in the root.
-4. Add your environment variables (`GEMINI_API_KEY`, `MP_API_KEY`, etc.).
-5. Click **Create Web Service**.
-
----
-
-## 🌐 Endpoints Available After Deployment
-
-Once deployed, your service provides:
-- **Interactive Web App**: `https://<your-service>.onrender.com/` (React UI + 3D Crystal Viewer)
-- **API Health Check**: `https://<your-service>.onrender.com/api/health`
-- **Interactive Swagger Docs**: `https://<your-service>.onrender.com/docs`
-- **API Overview**: `https://<your-service>.onrender.com/api`
-- **Material Search**: `https://<your-service>.onrender.com/api/materials/search?q=SiO2`
-- **Predictions**: `POST https://<your-service>.onrender.com/api/predictions`
-- **Explanations**: `POST https://<your-service>.onrender.com/api/explanations`
-
----
-
-## 💡 Tips & Render Best Practices
-
-1. **Free Tier Cold Starts**:
-   Render Free Web Services spin down after 15 minutes of inactivity. The first request after sleep may take ~30-50 seconds while the service spins back up. Subsequent requests will be instant.
-
-2. **Memory Optimization**:
-   The `build.sh` script installs the CPU-only build of PyTorch (`https://download.pytorch.org/whl/cpu`), which saves over 1 GB of slug size and prevents memory exhaustion on Render's 512MB free tier.
-
-3. **Custom Model Weights**:
-   If you have trained weights hosted on Hugging Face or Cloud Storage, add an environment variable `MODEL_WEIGHTS_URL=https://.../model.safetensors`. The `build.sh` script will automatically fetch them during deploy.
+## 3. Verify Deployment
+Once live at `https://<your-service>.onrender.com`:
+- **Web App**: `https://<your-service>.onrender.com/`
+- **Health**: `https://<your-service>.onrender.com/api/health`
+- **API Docs**: `https://<your-service>.onrender.com/docs`

@@ -1,5 +1,7 @@
 provider: gemini
-model: gemini-3.8-flash
-temperature: 0.2
-max_output_tokens: 1500
+model: gemini-3-flash-preview
+reasoning_model: gemini-3.8-flash
+vision_model: gemini-3-flash-preview
 fallback_model: gemini-flash-latest
+temperature: 0.25
+max_output_tokens: 4096

@@ -1,24 +1,28 @@
 services:
-  # ============================================================================
-  # LLM-Prop Unified Fullstack Service (FastAPI + React SPA)
-  # Free tier friendly: Serves both the React frontend and FastAPI backend
-  # ============================================================================
   - type: web
-    name: llm-prop
+    name: crystalgpt
     runtime: python
     plan: free
     buildCommand: chmod +x build.sh && ./build.sh
-    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
+      - key: NODE_VERSION
+        value: 20.18.0
       - key: GEMINI_API_KEY
-        sync: false
-      - key: OPENAI_API_KEY
         sync: false
       - key: MP_API_KEY
         sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
       - key: CORS_ORIGINS
         value: "*"
+      - key: RATE_LIMIT_PER_MIN
+        value: "300"
+      - key: MAX_UPLOAD_MB
+        value: "15"

@@ -1,9 +1,6 @@
 @echo off
-echo ========================================================
-echo Starting LLM-Prop Full-Stack Server
-echo ========================================================
-cd /d "%~dp0"
-echo Opening browser at http://127.0.0.1:8000 ...
-start http://127.0.0.1:8000
+echo Freeing port 8000 if occupied by an old process...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8000 " ^| findstr "LISTENING"') do taskkill /F /PID %%a >nul 2>&1
+echo Starting CrystalGPT Backend & Frontend Server at http://localhost:8000 ...
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 pause

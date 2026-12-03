@@ -66,3 +66,9 @@ Thumbs.db
 # Large Intermediate Datasets
 data/processed/robocrys_master_*.csv
 data/robocrys_batches/
+
+# Runtime databases, uploads & generated reports
+data/crystalgpt.db
+data/uploads/
+data/external_cache/
+outputs/reports/

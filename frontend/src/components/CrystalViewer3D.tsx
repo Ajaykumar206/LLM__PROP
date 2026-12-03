@@ -6,19 +6,23 @@ import {
   Pause,
   ZoomIn,
   ZoomOut,
-  Maximize2,
   Box,
-  Eye,
-  Info,
-  Download
+  GitCommitHorizontal,
+  Tag,
+  Download,
+  Layers,
 } from 'lucide-react';
-import { CrystalStructure3D, AtomSite } from '../types/material';
-import { getCifDownloadUrl } from '../services/api';
+import { CrystalStructure3D, AtomSite } from '../types/crystalgpt';
+import { getCifDownloadUrl } from '../services/crystalgptApi';
+
+type RenderStyle = 'ball-stick' | 'space-fill' | 'wireframe';
 
 interface CrystalViewer3DProps {
   structure: CrystalStructure3D | null;
-  materialId: string;
-  formula: string;
+  materialId?: string;
+  formula?: string;
+  darkMode?: boolean;
+  onSupercellChange?: (sc: [number, number, number]) => void;
   isLoading?: boolean;
 }
 
@@ -26,488 +30,475 @@ export const CrystalViewer3D: React.FC<CrystalViewer3DProps> = ({
   structure,
   materialId,
   formula,
-  isLoading
+  darkMode = true,
+  onSupercellChange,
+  isLoading = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [selectedAtom, setSelectedAtom] = useState<AtomSite | null>(null);
+  const [highlightElement, setHighlightElement] = useState<string | null>(null);
   const [isRotating, setIsRotating] = useState(true);
   const [showUnitCell, setShowUnitCell] = useState(true);
   const [showBonds, setShowBonds] = useState(true);
+  const [showLabels, setShowLabels] = useState(false);
+  const [renderStyle, setRenderStyle] = useState<RenderStyle>('ball-stick');
+  const [labelPositions, setLabelPositions] = useState<Array<{ x: number; y: number; text: string; key: number }>>([]);
 
-  // Three.js internal references
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const rootGroupRef = useRef<THREE.Group | null>(null);
-  const unitCellGroupRef = useRef<THREE.Group | null>(null);
-  const bondsGroupRef = useRef<THREE.Group | null>(null);
-  const atomMeshesRef = useRef<{ mesh: THREE.Mesh; atom: AtomSite }[]>([]);
-  const animFrameIdRef = useRef<number | null>(null);
-
-  // Mouse interaction variables
+  const unitCellRef = useRef<THREE.Group | null>(null);
+  const bondsRef = useRef<THREE.Group | null>(null);
+  const atomsRef = useRef<{ mesh: THREE.Mesh; atom: AtomSite }[]>([]);
   const isDraggingRef = useRef(false);
+  const dragModeRef = useRef<'rotate' | 'pan'>('rotate');
   const prevMouseRef = useRef({ x: 0, y: 0 });
+  const isRotatingRef = useRef(isRotating);
+  isRotatingRef.current = isRotating;
 
+  const showLabelsRef = useRef(showLabels);
+  showLabelsRef.current = showLabels;
+
+  // Initialize Three.js WebGL scene
   useEffect(() => {
-    if (!containerRef.current) return;
+    const el = containerRef.current;
+    if (!el) return;
 
-    const width = containerRef.current.clientWidth || 600;
-    const height = containerRef.current.clientHeight || 450;
+    const width = el.clientWidth || 500;
+    const height = el.clientHeight || 380;
 
-    // 1. Scene setup
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf8fafc);
+    scene.background = new THREE.Color(darkMode ? 0x070b14 : 0xf8fafc);
     sceneRef.current = scene;
 
-    // 2. Camera
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
-    camera.position.set(0, 0, 30);
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 1000);
+    camera.position.set(0, 0, 26);
     cameraRef.current = camera;
 
-    // 3. Renderer with antialiasing
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = false;
-    containerRef.current.innerHTML = '';
-    containerRef.current.appendChild(renderer.domElement);
+    el.innerHTML = '';
+    el.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    // 4. Lights
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
-    scene.add(ambientLight);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+    const l1 = new THREE.DirectionalLight(0xffffff, 0.8);
+    l1.position.set(18, 28, 24);
+    scene.add(l1);
+    const l2 = new THREE.DirectionalLight(0x7dd3fc, 0.45);
+    l2.position.set(-18, -14, -18);
+    scene.add(l2);
 
-    const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.7);
-    dirLight1.position.set(20, 30, 25);
-    scene.add(dirLight1);
-
-    const dirLight2 = new THREE.DirectionalLight(0xbae6fd, 0.35);
-    dirLight2.position.set(-20, -15, -15);
-    scene.add(dirLight2);
-
-    // 5. Root group that will rotate
     const rootGroup = new THREE.Group();
     scene.add(rootGroup);
     rootGroupRef.current = rootGroup;
 
     const unitCellGroup = new THREE.Group();
     rootGroup.add(unitCellGroup);
-    unitCellGroupRef.current = unitCellGroup;
+    unitCellRef.current = unitCellGroup;
 
     const bondsGroup = new THREE.Group();
     rootGroup.add(bondsGroup);
-    bondsGroupRef.current = bondsGroup;
+    bondsRef.current = bondsGroup;
 
-    // 6. Animation loop
+    let frameId = 0;
+    let tick = 0;
     const animate = () => {
-      animFrameIdRef.current = requestAnimationFrame(animate);
-
-      if (isRotating && rootGroupRef.current && !isDraggingRef.current) {
-        rootGroupRef.current.rotation.y += 0.005;
-        rootGroupRef.current.rotation.x += 0.001;
+      frameId = requestAnimationFrame(animate);
+      if (isRotatingRef.current && !isDraggingRef.current && rootGroupRef.current) {
+        rootGroupRef.current.rotation.y += 0.0045;
       }
-
       renderer.render(scene, camera);
+      tick++;
+      if (showLabelsRef.current && tick % 3 === 0 && atomsRef.current.length > 0 && atomsRef.current.length <= 80) {
+        const w = el.clientWidth;
+        const h = el.clientHeight;
+        const proj: Array<{ x: number; y: number; text: string; key: number }> = [];
+        const vec = new THREE.Vector3();
+        for (const item of atomsRef.current) {
+          item.mesh.getWorldPosition(vec);
+          vec.project(camera);
+          if (vec.z < 1) {
+            proj.push({
+              x: (vec.x * 0.5 + 0.5) * w,
+              y: (-vec.y * 0.5 + 0.5) * h,
+              text: item.atom.label || item.atom.element,
+              key: item.atom.index,
+            });
+          }
+        }
+        setLabelPositions(proj);
+      } else if (!showLabelsRef.current) {
+        setLabelPositions((prev) => (prev.length ? [] : prev));
+      }
     };
     animate();
 
-    // Resize handler
     const handleResize = () => {
-      if (!containerRef.current || !rendererRef.current || !cameraRef.current) return;
-      const w = containerRef.current.clientWidth;
-      const h = containerRef.current.clientHeight;
-      cameraRef.current.aspect = w / h;
-      cameraRef.current.updateProjectionMatrix();
-      rendererRef.current.setSize(w, h);
+      if (!el || !rendererRef.current || !cameraRef.current) return;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        cameraRef.current.aspect = w / h;
+        cameraRef.current.updateProjectionMatrix();
+        rendererRef.current.setSize(w, h);
+      }
     };
-    window.addEventListener('resize', handleResize);
+    const ro = new ResizeObserver(handleResize);
+    ro.observe(el);
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      if (animFrameIdRef.current) cancelAnimationFrame(animFrameIdRef.current);
+      cancelAnimationFrame(frameId);
+      ro.disconnect();
       renderer.dispose();
     };
   }, []);
 
-  // Update structure geometry when structure changes
+  // Update background on theme toggle
   useEffect(() => {
-    if (!rootGroupRef.current || !sceneRef.current || !cameraRef.current) return;
-
-    // Clean previous objects
-    const root = rootGroupRef.current;
-    while (root.children.length > 0) {
-      root.remove(root.children[0]);
+    if (sceneRef.current) {
+      sceneRef.current.background = new THREE.Color(darkMode ? 0x070b14 : 0xf8fafc);
     }
-    atomMeshesRef.current = [];
+  }, [darkMode]);
+
+  // Populate atoms, bonds, unit cell when structure or style/highlight changes
+  useEffect(() => {
+    const root = rootGroupRef.current;
+    const unitGrp = unitCellRef.current;
+    const bondsGrp = bondsRef.current;
+    if (!root || !unitGrp || !bondsGrp) return;
+
+    // Clear old meshes
+    atomsRef.current.forEach(({ mesh }) => root.remove(mesh));
+    atomsRef.current = [];
+    unitGrp.clear();
+    bondsGrp.clear();
     setSelectedAtom(null);
 
-    if (!structure || !structure.sites || structure.sites.length === 0) {
-      return;
-    }
+    if (!structure || !structure.sites || structure.sites.length === 0) return;
 
-    const unitCellGroup = new THREE.Group();
-    root.add(unitCellGroup);
-    unitCellGroupRef.current = unitCellGroup;
+    const radiusMultiplier = renderStyle === 'space-fill' ? 2.1 : renderStyle === 'wireframe' ? 0.55 : 1.0;
 
-    const bondsGroup = new THREE.Group();
-    root.add(bondsGroup);
-    bondsGroupRef.current = bondsGroup;
-
-    // 1. Calculate center of mass to center the structure in viewport
-    let cx = 0, cy = 0, cz = 0;
-    structure.sites.forEach(s => {
-      cx += s.coords[0];
-      cy += s.coords[1];
-      cz += s.coords[2];
-    });
-    cx /= structure.sites.length;
-    cy /= structure.sites.length;
-    cz /= structure.sites.length;
-
-    // 2. Add Atom Spheres
-    const sphereGeo = new THREE.SphereGeometry(1, 32, 24);
-
-    structure.sites.forEach((site) => {
-      const col = site.color || '#94a3b8';
-      const rad = site.radius || 0.55;
+    // 1. Atoms
+    const sphereGeo = new THREE.SphereGeometry(1, 24, 24);
+    for (const atom of structure.sites) {
+      const dimmed = highlightElement && atom.element !== highlightElement;
       const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(col),
+        color: atom.color,
         roughness: 0.25,
-        metalness: 0.1,
+        metalness: 0.2,
+        transparent: Boolean(dimmed),
+        opacity: dimmed ? 0.22 : 1.0,
+        wireframe: renderStyle === 'wireframe',
       });
-
       const mesh = new THREE.Mesh(sphereGeo, mat);
-      mesh.scale.set(rad, rad, rad);
-      mesh.position.set(site.coords[0] - cx, site.coords[1] - cy, site.coords[2] - cz);
-
+      const r = Math.max(0.18, atom.radius * radiusMultiplier);
+      mesh.scale.set(r, r, r);
+      mesh.position.set(atom.coords[0], atom.coords[1], atom.coords[2]);
       root.add(mesh);
-      atomMeshesRef.current.push({ mesh, atom: site });
-    });
-
-    // 3. Add Bonds
-    if (structure.bonds && structure.bonds.length > 0) {
-      const bondMat = new THREE.MeshStandardMaterial({
-        color: 0x94a3b8,
-        roughness: 0.4,
-        metalness: 0.1
-      });
-
-      structure.bonds.forEach((b) => {
-        const s1 = structure.sites[b.site1_idx];
-        const s2 = structure.sites[b.site2_idx];
-        if (!s1 || !s2) return;
-
-        const p1 = new THREE.Vector3(s1.coords[0] - cx, s1.coords[1] - cy, s1.coords[2] - cz);
-        const p2 = new THREE.Vector3(s2.coords[0] - cx, s2.coords[1] - cy, s2.coords[2] - cz);
-
-        const dist = p1.distanceTo(p2);
-        const bondGeo = new THREE.CylinderGeometry(0.08, 0.08, dist, 12);
-        const cylinder = new THREE.Mesh(bondGeo, bondMat);
-
-        const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
-        cylinder.position.copy(mid);
-
-        const orientation = new THREE.Matrix4();
-        orientation.lookAt(p1, p2, new THREE.Vector3(0, 1, 0));
-        orientation.multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
-        cylinder.quaternion.setFromRotationMatrix(orientation);
-
-        bondsGroup.add(cylinder);
-      });
+      atomsRef.current.push({ mesh, atom });
     }
 
-    // 4. Add Unit Cell Box Lines
-    if (structure.unit_cell_box && structure.unit_cell_box.length > 0) {
-      const lineMat = new THREE.LineBasicMaterial({
-        color: 0x38bdf8,
-        linewidth: 1.5,
-        transparent: true,
-        opacity: 0.75
-      });
+    // 2. Bonds
+    const siteMap = new Map<number, AtomSite>();
+    structure.sites.forEach((s) => siteMap.set(s.index, s));
+    const cylGeo = new THREE.CylinderGeometry(0.08, 0.08, 1, 10);
+    const bondMat = new THREE.MeshStandardMaterial({
+      color: darkMode ? 0x94a3b8 : 0x64748b,
+      roughness: 0.45,
+      transparent: true,
+      opacity: renderStyle === 'space-fill' ? 0.15 : 0.75,
+    });
+    const up = new THREE.Vector3(0, 1, 0);
 
-      structure.unit_cell_box.forEach((segment) => {
-        if (segment.length >= 2) {
-          const pt1 = new THREE.Vector3(segment[0][0] - cx, segment[0][1] - cy, segment[0][2] - cz);
-          const pt2 = new THREE.Vector3(segment[1][0] - cx, segment[1][1] - cy, segment[1][2] - cz);
-          const geo = new THREE.BufferGeometry().setFromPoints([pt1, pt2]);
-          const line = new THREE.Line(geo, lineMat);
-          unitCellGroup.add(line);
-        }
-      });
+    for (const b of structure.bonds) {
+      const s1 = siteMap.get(b.site1_idx);
+      const s2 = siteMap.get(b.site2_idx);
+      if (!s1 || !s2) continue;
+      const p1 = new THREE.Vector3(...s1.coords);
+      const p2 = new THREE.Vector3(...s2.coords);
+      const dir = new THREE.Vector3().subVectors(p2, p1);
+      const len = dir.length();
+      if (len < 0.05) continue;
+      const mesh = new THREE.Mesh(cylGeo, bondMat);
+      mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+      mesh.scale.set(1, len, 1);
+      mesh.quaternion.setFromUnitVectors(up, dir.normalize());
+      bondsGrp.add(mesh);
     }
 
-    // Adjust camera distance to encompass structure
-    let maxDist = 8;
-    structure.sites.forEach(s => {
-      const d = Math.hypot(s.coords[0] - cx, s.coords[1] - cy, s.coords[2] - cz);
-      if (d > maxDist) maxDist = d;
-    });
-    cameraRef.current.position.set(0, 0, maxDist * 2.8);
-    cameraRef.current.lookAt(0, 0, 0);
+    // 3. Unit Cell Edges
+    const lineMat = new THREE.LineBasicMaterial({ color: darkMode ? 0x38bdf8 : 0x0284c7, transparent: true, opacity: 0.75 });
+    for (const edge of structure.unit_cell_box || []) {
+      const pts = [new THREE.Vector3(...edge[0]), new THREE.Vector3(...edge[1])];
+      const geom = new THREE.BufferGeometry().setFromPoints(pts);
+      unitGrp.add(new THREE.Line(geom, lineMat));
+    }
 
-  }, [structure]);
+    // Auto-fit camera distance based on bounding box
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3()).length();
+    if (cameraRef.current && size > 0) {
+      cameraRef.current.position.set(0, 0, Math.max(14, size * 1.45));
+      root.position.set(0, 0, 0);
+    }
+  }, [structure, renderStyle, highlightElement, darkMode]);
 
-  // Handle unit cell visibility toggle
   useEffect(() => {
-    if (unitCellGroupRef.current) {
-      unitCellGroupRef.current.visible = showUnitCell;
-    }
+    if (unitCellRef.current) unitCellRef.current.visible = showUnitCell;
   }, [showUnitCell]);
 
-  // Handle bonds visibility toggle
   useEffect(() => {
-    if (bondsGroupRef.current) {
-      bondsGroupRef.current.visible = showBonds;
-    }
+    if (bondsRef.current) bondsRef.current.visible = showBonds;
   }, [showBonds]);
 
-  // Mouse drag & raycast interaction
   const handleMouseDown = (e: React.MouseEvent) => {
     isDraggingRef.current = true;
+    dragModeRef.current = e.shiftKey || e.button === 2 ? 'pan' : 'rotate';
     prevMouseRef.current = { x: e.clientX, y: e.clientY };
+
+    // Raycast atom selection on left click
+    if (e.button === 0 && containerRef.current && cameraRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const mouse = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(mouse, cameraRef.current);
+      const hits = raycaster.intersectObjects(atomsRef.current.map((a) => a.mesh));
+      if (hits.length > 0) {
+        const hitObj = hits[0].object;
+        const found = atomsRef.current.find((a) => a.mesh === hitObj);
+        if (found) setSelectedAtom(found.atom);
+      }
+    }
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (isDraggingRef.current && rootGroupRef.current) {
-      const deltaX = e.clientX - prevMouseRef.current.x;
-      const deltaY = e.clientY - prevMouseRef.current.y;
-
-      rootGroupRef.current.rotation.y += deltaX * 0.008;
-      rootGroupRef.current.rotation.x += deltaY * 0.008;
-
-      prevMouseRef.current = { x: e.clientX, y: e.clientY };
-    }
-  };
-
-  const handleMouseUp = () => {
-    isDraggingRef.current = false;
-  };
-
-  const handleCanvasClick = (e: React.MouseEvent) => {
-    if (!containerRef.current || !cameraRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2(x, y), cameraRef.current);
-
-    const meshes = atomMeshesRef.current.map(item => item.mesh);
-    const intersects = raycaster.intersectObjects(meshes);
-
-    if (intersects.length > 0) {
-      const hit = atomMeshesRef.current.find(item => item.mesh === intersects[0].object);
-      if (hit) {
-        setSelectedAtom(hit.atom);
-      }
+    if (!isDraggingRef.current || !rootGroupRef.current) return;
+    const dx = e.clientX - prevMouseRef.current.x;
+    const dy = e.clientY - prevMouseRef.current.y;
+    prevMouseRef.current = { x: e.clientX, y: e.clientY };
+    if (dragModeRef.current === 'pan') {
+      rootGroupRef.current.position.x += dx * 0.03;
+      rootGroupRef.current.position.y -= dy * 0.03;
     } else {
-      setSelectedAtom(null);
+      rootGroupRef.current.rotation.y += dx * 0.01;
+      rootGroupRef.current.rotation.x += dy * 0.01;
     }
   };
 
   const handleWheel = (e: React.WheelEvent) => {
     if (!cameraRef.current) return;
-    e.preventDefault();
-    cameraRef.current.position.z += e.deltaY * 0.02;
-    cameraRef.current.position.z = Math.max(5, Math.min(80, cameraRef.current.position.z));
+    cameraRef.current.position.z = Math.max(5, Math.min(80, cameraRef.current.position.z + e.deltaY * 0.02));
   };
 
   const resetView = () => {
     if (rootGroupRef.current) {
       rootGroupRef.current.rotation.set(0, 0, 0);
+      rootGroupRef.current.position.set(0, 0, 0);
     }
-    if (cameraRef.current && structure) {
-      cameraRef.current.position.set(0, 0, 30);
-    }
-    setSelectedAtom(null);
+    if (cameraRef.current) cameraRef.current.position.set(0, 0, 24);
   };
 
-  const zoomIn = () => {
-    if (cameraRef.current) {
-      cameraRef.current.position.z = Math.max(5, cameraRef.current.position.z - 4);
-    }
-  };
-
-  const zoomOut = () => {
-    if (cameraRef.current) {
-      cameraRef.current.position.z = Math.min(80, cameraRef.current.position.z + 4);
-    }
-  };
+  const scLabel = structure?.supercell ? `${structure.supercell.join('×')}` : '1×1×1';
 
   return (
-    <div className="glass-panel rounded-2xl p-5 border border-slate-200/80 flex flex-col h-full shadow-sm relative">
-      {/* Header with Title and Control Buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-3 border-b border-slate-100">
-        <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-base font-bold text-slate-800">3D Interactive Crystal Explorer</h3>
-            <span className="text-xs font-mono font-medium text-crystal-700 bg-crystal-50 px-2 py-0.5 rounded-md border border-crystal-200">
-              {formula} ({materialId})
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Real DFT atomic coordinates • Click an atom to inspect site coordinates
-          </p>
+    <div className="flex flex-col gap-3">
+      {/* Controls Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 dark:bg-slate-900/70 p-2 rounded-xl border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            onClick={() => setIsRotating((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition ${isRotating ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500/30' : 'hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            title="Toggle Auto-Rotation"
+          >
+            {isRotating ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            <span>Spin</span>
+          </button>
+
+          <button
+            onClick={() => setShowBonds((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition ${showBonds ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500/30' : 'hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+          >
+            <GitCommitHorizontal className="w-3.5 h-3.5" />
+            <span>Bonds</span>
+          </button>
+
+          <button
+            onClick={() => setShowUnitCell((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition ${showUnitCell ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500/30' : 'hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+          >
+            <Box className="w-3.5 h-3.5" />
+            <span>Cell</span>
+          </button>
+
+          <button
+            onClick={() => setShowLabels((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition ${showLabels ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500/30' : 'hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+          >
+            <Tag className="w-3.5 h-3.5" />
+            <span>Labels</span>
+          </button>
         </div>
 
-        {/* Toolbar */}
         <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setIsRotating(!isRotating)}
-            className={`p-2 rounded-lg text-xs font-medium border transition ${
-              isRotating
-                ? 'bg-crystal-50 text-crystal-700 border-crystal-200'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-            title={isRotating ? 'Pause auto-rotation' : 'Play auto-rotation'}
+          <select
+            value={renderStyle}
+            onChange={(e) => setRenderStyle(e.target.value as RenderStyle)}
+            className="text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-slate-700 dark:text-slate-200"
           >
-            {isRotating ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-          </button>
+            <option value="ball-stick">Ball & Stick</option>
+            <option value="space-fill">Space-Filling</option>
+            <option value="wireframe">Wireframe</option>
+          </select>
 
-          <button
-            onClick={() => setShowUnitCell(!showUnitCell)}
-            className={`p-2 rounded-lg text-xs font-medium border transition ${
-              showUnitCell
-                ? 'bg-crystal-50 text-crystal-700 border-crystal-200'
-                : 'bg-white text-slate-400 border-slate-200 hover:bg-slate-50'
-            }`}
-            title="Toggle unit-cell lattice boundaries"
-          >
-            <Box className="w-4 h-4" />
-          </button>
+          {onSupercellChange && (
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs">
+              <Layers className="w-3 h-3 text-slate-400" />
+              <select
+                value={scLabel}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '1×1×1') onSupercellChange([1, 1, 1]);
+                  else if (val === '2×1×1') onSupercellChange([2, 1, 1]);
+                  else if (val === '2×2×2') onSupercellChange([2, 2, 2]);
+                }}
+                className="bg-transparent text-slate-700 dark:text-slate-200 outline-none"
+              >
+                <option value="1×1×1">1×1×1 Cell</option>
+                <option value="2×1×1">2×1×1 Supercell</option>
+                <option value="2×2×2">2×2×2 Supercell</option>
+              </select>
+            </div>
+          )}
 
-          <button
-            onClick={() => setShowBonds(!showBonds)}
-            className={`p-2 rounded-lg text-xs font-medium border transition ${
-              showBonds
-                ? 'bg-crystal-50 text-crystal-700 border-crystal-200'
-                : 'bg-white text-slate-400 border-slate-200 hover:bg-slate-50'
-            }`}
-            title="Toggle chemical bonds"
-          >
-            <Eye className="w-4 h-4" />
+          <button onClick={() => cameraRef.current && (cameraRef.current.position.z = Math.max(5, cameraRef.current.position.z - 3))} className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800" title="Zoom In">
+            <ZoomIn className="w-3.5 h-3.5" />
           </button>
-
-          <button
-            onClick={zoomIn}
-            className="p-2 rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 text-xs font-medium transition"
-            title="Zoom in"
-          >
-            <ZoomIn className="w-4 h-4" />
+          <button onClick={() => cameraRef.current && (cameraRef.current.position.z = Math.min(80, cameraRef.current.position.z + 3))} className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800" title="Zoom Out">
+            <ZoomOut className="w-3.5 h-3.5" />
           </button>
-
-          <button
-            onClick={zoomOut}
-            className="p-2 rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 text-xs font-medium transition"
-            title="Zoom out"
-          >
-            <ZoomOut className="w-4 h-4" />
+          <button onClick={resetView} className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800" title="Reset Camera">
+            <RotateCcw className="w-3.5 h-3.5" />
           </button>
-
-          <button
-            onClick={resetView}
-            className="p-2 rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 text-xs font-medium transition"
-            title="Reset perspective"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-
-          <a
-            href={getCifDownloadUrl(materialId)}
-            download={`${materialId}.cif`}
-            className="p-2 rounded-lg bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 text-xs font-medium transition flex items-center gap-1"
-            title="Download CIF crystal file"
-          >
-            <Download className="w-4 h-4" />
-          </a>
+          {materialId && !materialId.startsWith('ml-') && !materialId.startsWith('custom') && (
+            <a
+              href={getCifDownloadUrl(materialId)}
+              download
+              className="px-2 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-medium flex items-center gap-1"
+              title="Download CIF"
+            >
+              <Download className="w-3 h-3" />
+              <span>CIF</span>
+            </a>
+          )}
         </div>
       </div>
 
-      {/* 3D Canvas Container */}
-      <div
-        ref={containerRef}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onClick={handleCanvasClick}
-        onWheel={handleWheel}
-        className="crystal-canvas-container flex-1 cursor-grab active:cursor-grabbing border border-slate-200/60"
-      >
+      {/* 3D Canvas */}
+      <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 h-[360px] bg-slate-50 dark:bg-[#070b14]">
+        <div
+          ref={containerRef}
+          className="w-full h-full cursor-grab active:cursor-grabbing"
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={() => (isDraggingRef.current = false)}
+          onMouseLeave={() => (isDraggingRef.current = false)}
+          onWheel={handleWheel}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+
+        {/* Projected Atom Labels */}
+        {showLabels && labelPositions.map((lp) => (
+          <div
+            key={lp.key}
+            style={{ left: lp.x, top: lp.y }}
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 px-1 py-0.5 rounded bg-slate-900/75 text-white text-[10px] font-mono border border-sky-400/40"
+          >
+            {lp.text}
+          </div>
+        ))}
+
         {isLoading && (
-          <div className="absolute inset-0 bg-white/70 backdrop-blur-sm flex items-center justify-center z-10">
-            <div className="flex flex-col items-center gap-3">
-              <div className="w-8 h-8 border-3 border-crystal-500 border-t-transparent rounded-full animate-spin" />
-              <span className="text-xs font-semibold text-slate-600">Loading crystal lattice...</span>
-            </div>
+          <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center text-xs text-sky-300 font-medium">
+            Processing validated crystallographic coordinates...
           </div>
         )}
 
         {!structure && !isLoading && (
-          <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-slate-400">
-            <div>
-              <Box className="w-10 h-10 mx-auto text-slate-300 mb-2" />
-              <p className="text-sm font-medium">3D Crystal Structure Not Available</p>
-              <p className="text-xs text-slate-400 mt-1">Select a material with verified CIF data.</p>
-            </div>
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-slate-400">
+            <Box className="w-10 h-10 mb-2 opacity-40" />
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">No Validated 3D Crystal CIF Loaded</p>
+            <p className="text-xs max-w-xs mt-1">
+              CrystalGPT never invents fake 3D coordinates. Search a crystal material or upload a CIF file to inspect atomic structure.
+            </p>
           </div>
         )}
 
-        {/* Selected Atom Overlay Card */}
-        {selectedAtom && (
-          <div className="absolute top-4 left-4 glass-panel p-3 rounded-xl border border-crystal-200 shadow-md max-w-xs z-10 animate-in fade-in slide-in-from-top-2">
-            <div className="flex items-center justify-between gap-3 mb-1.5">
-              <div className="flex items-center gap-2">
-                <span
-                  className="w-4 h-4 rounded-full border border-slate-300 shadow-sm inline-block"
-                  style={{ backgroundColor: selectedAtom.color }}
-                />
-                <span className="text-sm font-bold text-slate-800">
-                  {selectedAtom.element} (Site #{selectedAtom.index})
-                </span>
-              </div>
-              <button
-                onClick={() => setSelectedAtom(null)}
-                className="text-slate-400 hover:text-slate-600 text-xs font-bold"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="text-[11px] font-mono text-slate-600 space-y-0.5">
-              <div>x: {selectedAtom.coords[0].toFixed(3)} Å</div>
-              <div>y: {selectedAtom.coords[1].toFixed(3)} Å</div>
-              <div>z: {selectedAtom.coords[2].toFixed(3)} Å</div>
-              <div className="text-[10px] text-slate-400 mt-1">Radius: {selectedAtom.radius.toFixed(2)} Å</div>
-            </div>
+        {/* Hint overlay */}
+        {structure && (
+          <div className="absolute bottom-2 left-2 px-2 py-1 rounded-md bg-slate-900/70 text-[10px] text-slate-300 pointer-events-none">
+            Drag: Rotate • Shift+Drag: Pan • Scroll: Zoom • Click Atom: Inspect
           </div>
         )}
-
-        {/* Element Legend Footer Overlay */}
-        {structure?.elements && structure.elements.length > 0 && (
-          <div className="absolute bottom-3 left-3 glass-panel px-3 py-1.5 rounded-lg border border-slate-200/80 flex items-center gap-3 z-10">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Elements:</span>
-            <div className="flex items-center gap-2.5">
-              {structure.elements.map((el) => {
-                const sampleAtom = structure.sites.find(s => s.element === el);
-                const col = sampleAtom?.color || '#94a3b8';
-                return (
-                  <div key={el} className="flex items-center gap-1.5">
-                    <span
-                      className="w-3 h-3 rounded-full border border-slate-300"
-                      style={{ backgroundColor: col }}
-                    />
-                    <span className="text-xs font-bold text-slate-700">{el}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Interaction hints */}
-        <div className="absolute bottom-3 right-3 text-[11px] text-slate-400 bg-white/80 px-2 py-1 rounded backdrop-blur-sm border border-slate-200/60 pointer-events-none">
-          Left-click + drag to rotate • Scroll to zoom
-        </div>
       </div>
+
+      {/* Element Highlighter Pills */}
+      {structure && structure.elements.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-slate-500 dark:text-slate-400 font-medium">Elements:</span>
+          <button
+            onClick={() => setHighlightElement(null)}
+            className={`px-2 py-0.5 rounded-full border text-[11px] ${highlightElement === null ? 'bg-sky-500 text-white border-sky-500' : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+          >
+            All ({structure.sites.length} sites)
+          </button>
+          {structure.elements.map((el) => {
+            const sampleSite = structure.sites.find((s) => s.element === el);
+            return (
+              <button
+                key={el}
+                onClick={() => setHighlightElement((prev) => (prev === el ? null : el))}
+                className={`px-2.5 py-0.5 rounded-full border text-[11px] font-mono flex items-center gap-1.5 transition ${highlightElement === el
+                    ? 'bg-sky-500/20 border-sky-400 text-sky-700 dark:text-sky-200 font-bold'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full border border-black/20" style={{ backgroundColor: sampleSite?.color || '#64748b' }} />
+                {el}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Selected Atom Coordination & Geometry Inspector */}
+      {selectedAtom && (
+        <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-sky-700 dark:text-sky-300">
+              Selected Site: {selectedAtom.label} ({selectedAtom.element})
+              {selectedAtom.wyckoff_symbol ? ` • Wyckoff ${selectedAtom.wyckoff_symbol}` : ''}
+            </span>
+            <button onClick={() => setSelectedAtom(null)} className="text-slate-400 hover:text-slate-200">Dismiss</button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+            <div>Cartesian (Å): [{selectedAtom.coords.join(', ')}]</div>
+            <div>Fractional: [{(selectedAtom.fractional_coords || []).join(', ')}]</div>
+            <div>Coordination: {selectedAtom.coordination_number ?? 'N/A'} ({selectedAtom.coordination_geometry || '—'})</div>
+            <div>Neighbors: {(selectedAtom.neighbors || []).slice(0, 4).map((n) => `${n.element} (${n.distance_angstrom} Å)`).join(', ') || '—'}</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -4,23 +4,24 @@
 
 @layer base {
   :root {
-    --bg-dark: #040914;
-    --card-bg: rgba(9, 18, 38, 0.75);
-    --card-border: rgba(30, 58, 110, 0.5);
-    --card-border-glow: rgba(56, 189, 248, 0.4);
-    --glow-cyan: #00f2fe;
-    --glow-blue: #3b82f6;
-    --glow-indigo: #6366f1;
+    --bg-primary: #050509;
+    --bg-secondary: #0B0A0C;
+    --bg-card: #111015;
+    --gold-primary: #D5A54A;
+    --gold-amber: #F3A340;
+    --gold-soft: #A87B32;
+    --text-primary: #F6F2EA;
+    --text-secondary: #A6A1A0;
+  }
+
+  html {
+    scroll-behavior: smooth;
   }
 
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    background-color: #040914;
-    background-image: 
-      radial-gradient(circle at 15% 15%, rgba(14, 165, 233, 0.08) 0%, transparent 40%),
-      radial-gradient(circle at 85% 20%, rgba(99, 102, 241, 0.08) 0%, transparent 40%),
-      radial-gradient(circle at 50% 85%, rgba(6, 182, 212, 0.06) 0%, transparent 50%);
-    color: #f1f5f9;
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    background-color: #050509;
+    color: #F6F2EA;
     margin: 0;
     padding: 0;
     overflow-x: hidden;
@@ -31,112 +32,72 @@
   }
 }
 
-/* Sci-Fi Hologram & Glass Panels */
-.glass-panel-dark {
-  background: rgba(10, 20, 42, 0.75);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(38, 70, 133, 0.45);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45), inset 0 0 1px 1px rgba(255, 255, 255, 0.05);
+.obsidian-glass {
+  background: rgba(17, 16, 21, 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(213, 165, 74, 0.2);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(246, 242, 234, 0.05);
 }
 
-.glass-panel-dark:hover {
-  border-color: rgba(56, 189, 248, 0.5);
-  box-shadow: 0 12px 40px 0 rgba(0, 140, 255, 0.15), inset 0 0 1px 1px rgba(255, 255, 255, 0.1);
+.obsidian-glass:hover {
+  border-color: rgba(213, 165, 74, 0.42);
 }
 
-/* Mouse Reactive Spotlight Card */
-.spotlight-card {
-  position: relative;
-  background: rgba(10, 20, 42, 0.8);
-  border: 1px solid rgba(38, 70, 133, 0.5);
-  border-radius: 1rem;
-  overflow: hidden;
-  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+.gold-gradient-text {
+  background: linear-gradient(135deg, #F6F2EA 0%, #F5D08A 42%, #D5A54A 75%, #F3A340 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
-.spotlight-card::before {
-  content: '';
-  position: absolute;
-  top: var(--mouse-y, -1000px);
-  left: var(--mouse-x, -1000px);
-  width: 450px;
-  height: 450px;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.14) 0%, rgba(99, 102, 241, 0.04) 50%, transparent 70%);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  z-index: 1;
+.gold-pill-input {
+  background: linear-gradient(180deg, rgba(24, 22, 30, 0.85) 0%, rgba(11, 10, 12, 0.92) 100%);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(213, 165, 74, 0.35);
+  box-shadow: 0 0 36px rgba(213, 165, 74, 0.12), inset 0 1px 1px rgba(255, 255, 255, 0.08);
 }
 
-.spotlight-card:hover::before {
-  opacity: 1;
+.gold-glow-btn {
+  background: linear-gradient(135deg, #D5A54A 0%, #F3A340 100%);
+  color: #050509;
+  box-shadow: 0 0 28px rgba(213, 165, 74, 0.32);
 }
 
-.spotlight-card:hover {
-  border-color: rgba(56, 189, 248, 0.45);
-  box-shadow: 0 10px 30px -5px rgba(2, 132, 199, 0.2), inset 0 0 0 1px rgba(56, 189, 248, 0.2);
+.gold-glow-btn:hover {
+  box-shadow: 0 0 40px rgba(243, 163, 64, 0.5);
 }
 
-/* Glow Utilities */
-.glow-text-cyan {
-  text-shadow: 0 0 12px rgba(6, 182, 212, 0.7), 0 0 24px rgba(6, 182, 212, 0.3);
+.prose-crystal table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.84rem;
 }
 
-.glow-box-cyan {
-  box-shadow: 0 0 20px -2px rgba(6, 182, 212, 0.5);
+.prose-crystal th,
+.prose-crystal td {
+  border: 1px solid rgba(213, 165, 74, 0.22);
+  padding: 0.45rem 0.7rem;
+  text-align: left;
 }
 
-.glow-box-blue {
-  box-shadow: 0 0 25px -3px rgba(59, 130, 246, 0.5);
+.prose-crystal th {
+  background: rgba(213, 165, 74, 0.1);
+  color: #F5D08A;
+  font-weight: 600;
 }
 
-/* Hologram Pedestal Base Rings */
-@keyframes pulseRings {
-  0% {
-    transform: scale(0.92) rotate(0deg);
-    opacity: 0.5;
-  }
-  50% {
-    transform: scale(1.05) rotate(180deg);
-    opacity: 0.9;
-  }
-  100% {
-    transform: scale(0.92) rotate(360deg);
-    opacity: 0.5;
-  }
-}
-
-@keyframes floatHolo {
-  0%, 100% {
-    transform: translateY(0px) rotateY(0deg);
-  }
-  50% {
-    transform: translateY(-8px) rotateY(180deg);
-  }
-}
-
-.animate-pulse-rings {
-  animation: pulseRings 12s linear infinite;
-}
-
-.animate-float-holo {
-  animation: floatHolo 8s ease-in-out infinite;
-}
-
-/* Custom sci-fi scrollbars */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #040914;
+  background: #050509;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e3a6a;
+  background: rgba(213, 165, 74, 0.3);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #38bdf8;
+  background: rgba(243, 163, 64, 0.6);
 }

@@ -14,3 +14,8 @@ frontend/.vite/
 frontend/dist/
 logs/*.log
 *.log
+data/crystalgpt.db
+data/uploads/
+data/robocrys_batches/
+data/processed/robocrys_master_*.csv
+models/t5_finetuned/
