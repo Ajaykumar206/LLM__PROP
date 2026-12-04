@@ -5,7 +5,6 @@ import { HomePage } from './pages/HomePage';
 import { CrystalHUDStudio } from './components/crystal/CrystalHUDStudio';
 import { GalleryPage } from './pages/GalleryPage';
 import { AssistantPage } from './pages/AssistantPage';
-import { ResearchPage } from './pages/ResearchPage';
 
 export function App() {
   const [page, setPage] = useState<AppPage>('home');
@@ -56,7 +55,6 @@ export function App() {
           />
         )}
         {page === 'gallery' && <GalleryPage onAskAboutImage={openInAssistant} />}
-        {page === 'research' && <ResearchPage />}
         {page === 'assistant' && (
           <AssistantPage
             initialConversationId={assistantConvId}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Menu, X, Sparkles } from 'lucide-react';
 
-export type AppPage = 'home' | 'studio' | 'gallery' | 'assistant' | 'research';
+export type AppPage = 'home' | 'studio' | 'gallery' | 'assistant';
 
 interface TopNavProps {
   currentPage: AppPage;
@@ -20,7 +20,6 @@ export const TopNav: React.FC<TopNavProps> = ({
     { id: 'home', label: 'Explore' },
     { id: 'studio', label: 'Crystal Studio' },
     { id: 'gallery', label: 'Image Gallery' },
-    { id: 'research', label: 'Research & ML' },
     { id: 'assistant', label: 'AI Assistant' },
   ];
 

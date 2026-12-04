@@ -263,12 +263,6 @@ export const HomePage: React.FC<HomePageProps> = ({
               <div className="text-[11px] font-mono tracking-[0.25em] uppercase text-[#D5A54A]">INTELLIGENT PREDICTION</div>
               <h2 className="text-2xl sm:text-4xl font-bold mt-1">Discover what materials can do.</h2>
             </div>
-            <button
-              onClick={() => onNavigate('research')}
-              className="text-xs font-semibold text-[#F5D08A] hover:underline"
-            >
-              Inspect Validation Metrics &amp; OOD Benchmarks →
-            </button>
           </div>
 
           {/* Live ML Prediction Widget */}
@@ -440,7 +434,6 @@ export const HomePage: React.FC<HomePageProps> = ({
             <button onClick={() => onNavigate('assistant')} className="hover:text-[#F5D08A]">AI Assistant</button>
             <button onClick={() => onNavigate('studio')} className="hover:text-[#F5D08A]">Crystal Studio</button>
             <button onClick={() => onNavigate('gallery')} className="hover:text-[#F5D08A]">Image Gallery</button>
-            <button onClick={() => onNavigate('research')} className="hover:text-[#F5D08A]">ML Research</button>
           </div>
         </div>
       </footer>
